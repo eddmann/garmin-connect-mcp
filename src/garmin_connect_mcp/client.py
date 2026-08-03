@@ -12,7 +12,7 @@ from garminconnect import (
     GarminConnectTooManyRequestsError,
 )
 
-from .auth import GarminConfig, get_token_base64_path, get_token_store
+from .auth import GarminConfig, get_token_base64_path, get_token_store, is_inline_token_data
 
 
 class GarminAPIError(Exception):
@@ -75,19 +75,32 @@ def init_garmin_client(
     """
     try:
         tokenstore = get_token_store()
+        token_base64_path = get_token_base64_path()
 
-        # Try token-based login first
+        # Try token-based login first: a token directory, then a base64 dump (as a
+        # file, or supplied directly via GARMINTOKENS_BASE64 for headless deployments
+        # like Railway, whose filesystem doesn't persist tokens between restarts).
         try:
-            # Check if tokens exist
             token_path = Path(tokenstore)
             if token_path.exists() and any(token_path.iterdir()):
-                # Try to login with existing tokens
                 garmin = Garmin()
                 garmin.login(tokenstore)
                 print("Logged in using token data from directory.", file=sys.stderr)
                 return garmin
-            else:
-                raise FileNotFoundError("No tokens found")
+
+            base64_tokens = None
+            if is_inline_token_data(token_base64_path):
+                base64_tokens = token_base64_path
+            elif Path(token_base64_path).is_file():
+                base64_tokens = Path(token_base64_path).read_text().strip()
+
+            if base64_tokens:
+                garmin = Garmin()
+                garmin.login(base64_tokens)
+                print("Logged in using base64 token data.", file=sys.stderr)
+                return garmin
+
+            raise FileNotFoundError("No tokens found")
 
         except (
             FileNotFoundError,
@@ -112,10 +125,11 @@ def init_garmin_client(
             garmin.client.dump(tokenstore)
             print(f"OAuth tokens saved to directory: {tokenstore}", file=sys.stderr)
 
-            # Also save base64 encoded tokens
-            token_base64_path = get_token_base64_path()
-            Path(token_base64_path).write_text(garmin.client.dumps())
-            print(f"OAuth tokens encoded as base64: {token_base64_path}", file=sys.stderr)
+            # Also save base64 encoded tokens, unless GARMINTOKENS_BASE64 was itself
+            # set to inline token data rather than a file path to write to.
+            if not is_inline_token_data(token_base64_path):
+                Path(token_base64_path).write_text(garmin.client.dumps())
+                print(f"OAuth tokens encoded as base64: {token_base64_path}", file=sys.stderr)
 
             return garmin
 

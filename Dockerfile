@@ -36,12 +36,20 @@ ENV PATH="/app/.venv/bin:$PATH" \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-# Expose MCP server
-# The server runs via stdio, so no port exposure needed
+# The server runs via stdio by default (uvx/Claude Desktop/Docker), or over HTTP
+# when MCP_TRANSPORT=http is set (e.g. Railway). EXPOSE only documents the HTTP
+# case; PORT is provided by the hosting platform at runtime.
+EXPOSE 8000
 
-# Health check (optional - checks if Python and dependencies are available)
+# Health check: verifies the interpreter/deps when running stdio, or hits the
+# HTTP /health route when MCP_TRANSPORT is set to an HTTP transport.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import garmin_connect_mcp; print('ok')" || exit 1
+    CMD python -c "\
+import os, urllib.request; \
+transport = os.environ.get('MCP_TRANSPORT', 'stdio'); \
+port = os.environ.get('PORT', os.environ.get('FASTMCP_PORT', '8000')); \
+urllib.request.urlopen(f'http://127.0.0.1:{port}/health', timeout=2) if transport != 'stdio' else __import__('garmin_connect_mcp')" \
+    || exit 1
 
 # Run the MCP server
 ENTRYPOINT ["garmin-connect-mcp"]

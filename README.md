@@ -206,6 +206,74 @@ uv run garmin-connect-mcp auth
 
 Replace `/ABSOLUTE/PATH/TO/.garminconnect-docker` with the absolute path to your token directory. On Windows, use something like `C:\\Users\\YOUR_USERNAME\\.garminconnect-docker`.
 
+## Deploying to Railway
+
+By default the server runs over stdio, for local tools like `uvx` and Claude
+Desktop. Setting `MCP_TRANSPORT=http` switches it to a hosted HTTP server
+(MCP's Streamable HTTP transport) so it can be reached over the internet -
+from Claude Desktop, Claude on the web, or Claude on iPhone/iPad as a custom
+remote connector.
+
+### 1. Generate Garmin tokens locally first
+
+Garmin accounts with MFA enabled can't complete a login inside a headless
+container, and Railway's filesystem doesn't persist across restarts/redeploys.
+Run the interactive setup on your own machine first so the MFA challenge
+happens where you can answer it:
+
+```bash
+uvx garmin-connect-mcp auth
+```
+
+This writes OAuth tokens to `~/.garminconnect_base64` (a single line of
+base64 token data). You'll paste that file's contents into a Railway
+environment variable below, so the deployed server can log in without ever
+needing your password or an MFA code again (until the tokens eventually
+expire, at which point re-run this command).
+
+### 2. Create the Railway service
+
+Push this repo to your fork (already done if you're reading this from it),
+then in Railway: **New Project → Deploy from GitHub repo**, and pick your
+fork. Railway will detect the `Dockerfile` / `railway.json` and build it
+automatically.
+
+### 3. Set environment variables
+
+In the Railway dashboard, under your service's **Variables** tab, set:
+
+| Variable             | Value                                                                 |
+| --------------------- | ---------------------------------------------------------------------- |
+| `MCP_TRANSPORT`       | `http`                                                                  |
+| `MCP_AUTH_TOKEN`      | a long random secret you generate (e.g. `openssl rand -hex 32`)        |
+| `GARMINTOKENS_BASE64` | the full contents of your local `~/.garminconnect_base64` file         |
+
+`GARMIN_EMAIL` / `GARMIN_PASSWORD` are only needed as a fallback for when the
+tokens above eventually expire and need a fresh credential login; set them
+too if your account doesn't have MFA enabled, so the server can silently
+re-authenticate instead of failing.
+
+`PORT` is set automatically by Railway - don't set it yourself.
+
+`MCP_AUTH_TOKEN` gates the server with a bearer token so it isn't wide open
+to the internet; every request must include `Authorization: Bearer <token>`.
+Leave it unset only if you understand the server (including the workout/weight
+write tools) would then be reachable by anyone with the URL.
+
+### 4. Connect from Claude
+
+Once deployed, Railway gives you a public URL like
+`https://your-service.up.railway.app`. The MCP endpoint is
+`https://your-service.up.railway.app/mcp`; add it as a custom remote MCP
+connector from Claude Desktop, Claude on the web, or the Claude mobile apps.
+Claude's remote-connector setup (and how it takes an auth header/token for a
+non-OAuth server like this one) has been changing - follow the current steps
+in Claude's own documentation for adding a custom connector, and supply the
+`MCP_AUTH_TOKEN` value as the bearer credential when prompted.
+
+A plain `GET https://your-service.up.railway.app/health` (no auth required)
+confirms the service is up.
+
 ## Usage
 
 Ask Claude to interact with your Garmin data using natural language. The server provides tools, resources, and prompt templates to help you get started.

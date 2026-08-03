@@ -7,6 +7,13 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 DEFAULT_ENV_FILE = Path.home() / ".garminconnect.env"
 LOCAL_ENV_FILE = Path(".env")
 
+# garminconnect's own Garmin.login() treats a tokenstore string longer than this
+# as inline OAuth token data rather than a directory path. We use the same
+# threshold so GARMINTOKENS_BASE64 can be set to either a file path (local/Docker,
+# where the filesystem persists) or the token data itself (e.g. a Railway env var,
+# where it doesn't) - useful for accounts with MFA that can't re-authenticate headlessly.
+INLINE_TOKEN_DATA_THRESHOLD = 512
+
 
 class GarminConfig(BaseSettings):
     """Garmin Connect API configuration from environment variables."""
@@ -51,6 +58,11 @@ def get_token_store() -> str:
 
 
 def get_token_base64_path() -> str:
-    """Get the base64 token file path."""
+    """Get the base64 token file path (or the token data itself, see is_inline_token_data)."""
     config = load_config()
     return config.garmintokens_base64
+
+
+def is_inline_token_data(value: str) -> bool:
+    """Whether a GARMINTOKENS_BASE64 value is inline token data rather than a file path."""
+    return len(value) > INLINE_TOKEN_DATA_THRESHOLD

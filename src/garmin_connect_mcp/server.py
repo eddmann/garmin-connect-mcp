@@ -4,12 +4,25 @@ from textwrap import dedent
 
 from dotenv import load_dotenv
 from fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+
+from .runtime import build_auth_provider, resolve_http_target, resolve_transport
 
 # Load environment variables
 load_dotenv()
 
 # Initialize FastMCP server
-mcp = FastMCP("Garmin Connect")
+# `auth` is only enforced for HTTP transports (see runtime.build_auth_provider);
+# stdio sessions used by uvx/Claude Desktop are unaffected.
+mcp = FastMCP("Garmin Connect", auth=build_auth_provider())
+
+
+@mcp.custom_route("/health", methods=["GET"], include_in_schema=False)
+async def health_check(request: Request) -> Response:
+    """Plain HTTP health check for hosting platforms (e.g. Railway)."""
+    return JSONResponse({"status": "ok"})
+
 
 # Register middleware
 from .middleware import ConfigMiddleware
@@ -435,8 +448,14 @@ async def health_summary(period: str = "7d") -> str:
 
 def main():
     """Main entry point for the Garmin Connect MCP server."""
-    # Run the server with stdio transport (default)
-    mcp.run()
+    transport = resolve_transport()
+
+    if transport == "stdio":
+        mcp.run()
+        return
+
+    target = resolve_http_target()
+    mcp.run(transport=transport, host=target.host, port=target.port)
 
 
 if __name__ == "__main__":
