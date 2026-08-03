@@ -240,36 +240,61 @@ automatically.
 
 ### 3. Set environment variables
 
-In the Railway dashboard, under your service's **Variables** tab, set:
+Claude's custom connector UI only speaks OAuth - it doesn't have a field for
+a plain bearer token - so that's the auth mode to use if you're connecting
+from Claude. In the Railway dashboard, under your service's **Variables**
+tab, set:
 
-| Variable             | Value                                                                 |
-| --------------------- | ---------------------------------------------------------------------- |
-| `MCP_TRANSPORT`       | `http`                                                                  |
-| `MCP_AUTH_TOKEN`      | a long random secret you generate (e.g. `openssl rand -hex 32`)        |
-| `GARMINTOKENS_BASE64` | the full contents of your local `~/.garminconnect_base64` file         |
+| Variable               | Value                                                            |
+| ----------------------- | ------------------------------------------------------------------- |
+| `MCP_TRANSPORT`         | `http`                                                              |
+| `PUBLIC_BASE_URL`       | the exact public URL Railway gives your service, e.g. `https://your-service.up.railway.app` (no trailing slash) |
+| `OAUTH_OWNER_PASSWORD`  | a password only you know - this is what gates the OAuth login screen |
+| `GARMINTOKENS_BASE64`   | the full contents of your local `~/.garminconnect_base64` file     |
 
 `GARMIN_EMAIL` / `GARMIN_PASSWORD` are only needed as a fallback for when the
-tokens above eventually expire and need a fresh credential login; set them
-too if your account doesn't have MFA enabled, so the server can silently
+Garmin tokens above eventually expire and need a fresh credential login; set
+them too if your account doesn't have MFA enabled, so the server can silently
 re-authenticate instead of failing.
 
 `PORT` is set automatically by Railway - don't set it yourself.
 
-`MCP_AUTH_TOKEN` gates the server with a bearer token so it isn't wide open
-to the internet; every request must include `Authorization: Bearer <token>`.
-Leave it unset only if you understand the server (including the workout/weight
-write tools) would then be reachable by anyone with the URL.
+This project includes a minimal, single-user OAuth 2.1 authorization server
+(`src/garmin_connect_mcp/oauth.py`) built for exactly this case: it implements
+just enough of the spec - discovery metadata, dynamic client registration,
+and an authorization code + PKCE flow - for Claude's connector to work, gated
+by a single password prompt so only you can ever complete a login. It keeps
+issued tokens in memory only, so **restarting the Railway service invalidates
+all active connections** - Claude will prompt you to reconnect (re-enter the
+password) when that happens. There's no third-party identity provider
+involved and no separate user database.
+
+If you'd rather skip the browser login (e.g. for your own scripts/curl,
+not Claude's UI), set `MCP_AUTH_TOKEN` to a random secret instead of
+`PUBLIC_BASE_URL`/`OAUTH_OWNER_PASSWORD`, and send
+`Authorization: Bearer <token>` yourself. The two modes are mutually
+exclusive - OAuth wins if both are set. Leave both unset only if you
+understand the server (including the workout/weight write tools) would then
+be reachable by anyone with the URL, with no auth at all.
 
 ### 4. Connect from Claude
 
 Once deployed, Railway gives you a public URL like
-`https://your-service.up.railway.app`. The MCP endpoint is
-`https://your-service.up.railway.app/mcp`; add it as a custom remote MCP
-connector from Claude Desktop, Claude on the web, or the Claude mobile apps.
-Claude's remote-connector setup (and how it takes an auth header/token for a
-non-OAuth server like this one) has been changing - follow the current steps
-in Claude's own documentation for adding a custom connector, and supply the
-`MCP_AUTH_TOKEN` value as the bearer credential when prompted.
+`https://your-service.up.railway.app` - this must match `PUBLIC_BASE_URL`
+exactly. The MCP endpoint is `https://your-service.up.railway.app/mcp`; add
+it as a custom remote MCP connector from Claude Desktop, Claude on the web,
+or the Claude mobile apps.
+
+Claude's connector UI asks for a Client ID/Secret, but you shouldn't need to
+enter either: this server supports Dynamic Client Registration (RFC 7591),
+so Claude should be able to register itself automatically the moment it
+discovers the OAuth metadata at `/.well-known/oauth-authorization-server`.
+Try leaving those fields blank first. When Claude opens the authorization
+page in a browser, you'll see a plain password prompt - enter the
+`OAUTH_OWNER_PASSWORD` value you set above, and Claude completes the
+connection. (Claude's exact remote-connector flow has been evolving; if
+something doesn't match this description, check Claude's current docs for
+adding a custom connector.)
 
 A plain `GET https://your-service.up.railway.app/health` (no auth required)
 confirms the service is up.

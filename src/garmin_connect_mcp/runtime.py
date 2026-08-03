@@ -42,12 +42,31 @@ def resolve_http_target(env: Mapping[str, str] | None = None) -> HttpTarget:
 
 
 def build_auth_provider(env: Mapping[str, str] | None = None):
-    """Build a bearer-token auth provider from MCP_AUTH_TOKEN, if configured.
+    """Build the auth provider for HTTP-based transports, if configured.
 
     Auth is only enforced for HTTP-based transports; stdio sessions bypass it
-    entirely, so local uvx/Docker usage is unaffected whether or not this is set.
+    entirely, so local uvx/Docker usage is unaffected regardless of these vars.
+
+    - OAUTH_OWNER_PASSWORD + PUBLIC_BASE_URL: a single-user OAuth 2.1 authorization
+      server (required by Claude's remote connector UI, which only speaks OAuth).
+    - MCP_AUTH_TOKEN alone: a plain bearer token, for direct API clients that
+      don't go through a login flow (e.g. curl, other MCP clients).
+    - Neither: no auth - anyone with the URL can call every tool.
     """
     env = env if env is not None else os.environ
+    owner_password = env.get("OAUTH_OWNER_PASSWORD")
+    public_base_url = env.get("PUBLIC_BASE_URL")
+
+    if owner_password or public_base_url:
+        if not (owner_password and public_base_url):
+            raise ValueError(
+                "OAUTH_OWNER_PASSWORD and PUBLIC_BASE_URL must both be set to enable OAuth"
+            )
+
+        from .oauth import SingleUserOAuthProvider
+
+        return SingleUserOAuthProvider(base_url=public_base_url, owner_password=owner_password)
+
     token = env.get("MCP_AUTH_TOKEN")
     if not token:
         return None
