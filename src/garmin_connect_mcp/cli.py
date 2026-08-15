@@ -3,8 +3,18 @@
 import sys
 
 
+def _configure_stdio() -> None:
+    """Force UTF-8 console output so Windows paths with non-ASCII don't explode."""
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def main() -> None:
     """Run the MCP server or a supported subcommand."""
+    _configure_stdio()
     args = sys.argv[1:]
 
     if not args:
