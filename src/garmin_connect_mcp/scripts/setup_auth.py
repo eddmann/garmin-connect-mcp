@@ -1,10 +1,11 @@
 """Interactive authentication setup script for Garmin Connect MCP."""
 
 import sys
+from getpass import getpass
 
 from dotenv import set_key
 
-from ..auth import GarminConfig, get_env_file_path, get_token_store
+from ..auth import GarminConfig, get_env_file_path, get_token_store, load_config
 from ..client import init_garmin_client
 
 
@@ -17,11 +18,24 @@ def main():
     print("This script will help you set up authentication with Garmin Connect.")
     print()
 
+    existing_config = load_config()
+
     # Get Garmin credentials
     print("Enter your Garmin Connect credentials:")
     print("-" * 60)
-    email = input("Email: ").strip()
-    password = input("Password: ").strip()
+    email_prompt = "Email"
+    if existing_config.garmin_email:
+        email_prompt += f" [{existing_config.garmin_email}]"
+    email = input(f"{email_prompt}: ").strip()
+    if not email:
+        email = existing_config.garmin_email
+
+    password_prompt = "Password"
+    if existing_config.garmin_password:
+        password_prompt += " [saved]"
+    password = getpass(f"{password_prompt}: ").strip()
+    if not password:
+        password = existing_config.garmin_password
 
     if not email or not password:
         print("\nError: Email and password are required.")
