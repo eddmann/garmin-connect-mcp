@@ -296,7 +296,7 @@ async def query_sleep_data(
         if len(sleep_data) == 1:
             data = sleep_data[0].get("sleep", {})
             dto = data.get("dailySleepDTO", {})
-            total_hours = (dto.get("sleepTimeSeconds", 0)) / 3600
+            total_hours = (dto.get("sleepTimeSeconds") or 0) / 3600
             sleep_score = dto.get("sleepScores", {}).get("overall", {}).get("value")
 
             if total_hours > 0:
@@ -308,7 +308,7 @@ async def query_sleep_data(
             count = 0
             for entry in sleep_data:
                 dto = entry.get("sleep", {}).get("dailySleepDTO", {})
-                total_hours = (dto.get("sleepTimeSeconds", 0)) / 3600
+                total_hours = (dto.get("sleepTimeSeconds") or 0) / 3600
                 if total_hours > 0:
                     avg_sleep += total_hours
                     count += 1
