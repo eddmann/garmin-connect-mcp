@@ -26,6 +26,12 @@ def parse_time_range(period: str) -> tuple[datetime, datetime]:
     """
     today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
+    # Year-to-date
+    if period == "ytd":
+        start_date = datetime(today.year, 1, 1)
+        end_date = today
+        return start_date, end_date
+
     # Relative periods (days back from today)
     if period.endswith("d"):
         try:
@@ -35,12 +41,6 @@ def parse_time_range(period: str) -> tuple[datetime, datetime]:
             return start_date, end_date
         except ValueError as e:
             raise ValueError(f"Invalid relative period format: {period}") from e
-
-    # Year-to-date
-    if period == "ytd":
-        start_date = datetime(today.year, 1, 1)
-        end_date = today
-        return start_date, end_date
 
     # This week (Monday to today)
     if period == "this-week":
@@ -98,10 +98,10 @@ def get_range_description(period: str) -> str:
         days = (end_date - start_date).days + 1
 
         # Check if it matches a named period
-        if period.endswith("d"):
-            return f"Last {period[:-1]} days"
-        elif period == "ytd":
+        if period == "ytd":
             return f"Year to date ({start_date.year})"
+        elif period.endswith("d"):
+            return f"Last {period[:-1]} days"
         elif period == "this-week":
             return "This week"
         elif period == "this-month":
@@ -194,12 +194,13 @@ def parse_date_string(date_str: str) -> datetime:
     Raises:
         ValueError: If date string format is invalid
     """
-    date_str = date_str.strip().lower()
+    date_str = date_str.strip()
+    lowered = date_str.lower()
 
-    if date_str == "today":
+    if lowered == "today":
         return datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
 
-    if date_str == "yesterday":
+    if lowered == "yesterday":
         return (datetime.now() - timedelta(days=1)).replace(
             hour=0, minute=0, second=0, microsecond=0
         )
@@ -215,5 +216,5 @@ def parse_date_string(date_str: str) -> datetime:
         return datetime.fromisoformat(date_str.replace("Z", "+00:00"))
     except ValueError as e:
         raise ValueError(
-            f"Invalid date format: {date_str}. Use 'today', 'yesterday', or 'YYYY-MM-DD'"
+            f"Invalid date format: {lowered}. Use 'today', 'yesterday', or 'YYYY-MM-DD'"
         ) from e
