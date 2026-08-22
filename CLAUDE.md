@@ -435,15 +435,26 @@ For tool tests, create a `mock_context` fixture that provides a mocked FastMCP c
    - Session cookies preserved
 
 3. **Token Refresh:**
-   - Tokens automatically refreshed by `garminconnect` library
-   - Refresh happens transparently on API calls
+   - Tokens automatically refreshed by `garminconnect`/`garth` on API calls
+   - **The refreshed token must be written back to disk.** `_persist_tokens()` runs after
+     *both* login paths for this reason. Skipping it on the token path (the state before
+     2026-08-22) means every login repeats the OAuth1→OAuth2 exchange, which Garmin rate
+     limits — the server then collects HTTP 429s until it is blocked entirely.
    - No user intervention required
 
 4. **Session Management:**
-   - Middleware initializes client for each tool call
+   - `init_garmin_client()` **caches the client for the process lifetime**; the middleware
+     calls it per tool call but normally gets the cached instance back. Use
+     `force_refresh=True` to re-authenticate, `reset_client_cache()` in tests.
    - Client injected into FastMCP context via `ConfigMiddleware`
    - Tools access client via `ctx.get_state("client")`
    - Context lifecycle managed by FastMCP
+
+5. **Rate limiting (HTTP 429):**
+   - Surfaces as `GarminRateLimitError` and is reported as such — never as a credentials
+     problem. Retrying while blocked extends the block, so after a 429 the client refuses
+     further login attempts for `RATE_LIMIT_COOLDOWN_SECONDS` (15 min).
+   - The failure reason for a `None` client is available via `get_last_auth_error()`.
 
 ### Security Considerations
 
@@ -607,7 +618,13 @@ Access at http://localhost:5173
 - Docker requires `-it` flags for interactive mode
 
 **API Rate Limiting:**
-- Garmin Connect has rate limits
+- Garmin Connect has rate limits, including on the OAuth exchange endpoint
+  (`/oauth-service/oauth/exchange/user/2.0`) — not just on data endpoints
+- A 429 there blocks *login*, so every tool fails at once. Wait it out; further attempts
+  extend the block. The client enforces a 15 min cooldown automatically.
+- If logins suddenly 429 without any code change, check whether tokens are actually being
+  persisted (`ls -la ~/.garminconnect/`): a stale `oauth2_token.json` means every call is
+  doing a fresh exchange
 - Use caching layer in `cache.py`
 - Add delays between rapid API calls
 
