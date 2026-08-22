@@ -5,6 +5,7 @@ refreshed OAuth2 token back to disk, so every tool call re-ran the OAuth1->OAuth
 and Garmin eventually answered HTTP 429 — which was then reported as a credentials problem.
 """
 
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -46,12 +47,28 @@ def config():
     return GarminConfig(garmin_email="user@example.com", garmin_password="secret")
 
 
-def _install_fake_garmin(monkeypatch, login_side_effect=None):
+def _install_fake_garmin(monkeypatch, login_side_effect=None, dump_side_effect=None):
     """Replace the Garmin class in the client module with a mock and return it."""
     instance = MagicMock()
     if login_side_effect is not None:
         instance.login.side_effect = login_side_effect
     instance.garth.dumps.return_value = "base64-token-blob"
+
+    def _dump(dir_path):
+        """Write token files the way garth.dump() does, into whatever dir it is given.
+
+        When *dump_side_effect* is set the first file is written before the failure, which
+        is how a real mid-dump error behaves: garth truncates and rewrites both files in
+        sequence, so a failure between them leaves the pair inconsistent.
+        """
+        target = Path(dir_path)
+        target.mkdir(parents=True, exist_ok=True)
+        (target / "oauth1_token.json").write_text('{"oauth_token": "fresh-1"}')
+        if dump_side_effect is not None:
+            raise dump_side_effect
+        (target / "oauth2_token.json").write_text('{"access_token": "fresh-2"}')
+
+    instance.garth.dump.side_effect = _dump
     factory = MagicMock(return_value=instance)
     monkeypatch.setattr(client_module, "Garmin", factory)
     return instance
@@ -65,9 +82,12 @@ def test_token_login_persists_refreshed_tokens(monkeypatch, tokenstore, config):
 
     assert result is garmin
     garmin.login.assert_called_once_with(str(tokenstore))
-    # The bug: this dump never happened on the token path, so the refreshed OAuth2 token
-    # was discarded and re-exchanged on every single call.
-    garmin.garth.dump.assert_called_once_with(str(tokenstore))
+    # The bug: this write never happened on the token path, so the refreshed OAuth2 token
+    # was discarded and re-exchanged on every single call. Assert on the resulting files
+    # rather than on the dump target, which is a staging directory.
+    assert garmin.garth.dump.call_count == 1
+    assert (tokenstore / "oauth2_token.json").read_text() == '{"access_token": "fresh-2"}'
+    assert (tokenstore / "oauth1_token.json").read_text() == '{"oauth_token": "fresh-1"}'
 
 
 def test_client_is_cached_between_calls(monkeypatch, tokenstore, config):
@@ -142,6 +162,49 @@ def test_cooldown_expires(monkeypatch, tokenstore, config):
 
     assert init_garmin_client(config) is None
     assert garmin.login.call_count == 2
+
+
+def test_failed_persist_leaves_existing_tokens_intact(monkeypatch, tokenstore, config):
+    """A dump that blows up must not damage the tokens already on disk.
+
+    garth.dump() truncates both files in place, so a failure mid-write used to be able to
+    leave a half-written token behind. Staging the write makes the old file survive.
+    """
+    (tokenstore / "oauth1_token.json").write_text('{"oauth_token": "existing-1"}')
+    (tokenstore / "oauth2_token.json").write_text('{"access_token": "existing-2"}')
+    garmin = _install_fake_garmin(monkeypatch, dump_side_effect=OSError("disk full"))
+
+    # The login itself still succeeds — persistence is best effort.
+    assert init_garmin_client(config) is garmin
+
+    # Both files must still be the *old* pair. Writing straight into the store would have
+    # replaced oauth1 and left oauth2 stale, i.e. a mismatched pair that fails to resume.
+    assert (tokenstore / "oauth1_token.json").read_text() == '{"oauth_token": "existing-1"}'
+    assert (tokenstore / "oauth2_token.json").read_text() == '{"access_token": "existing-2"}'
+
+
+def test_persist_leaves_no_staging_directories(monkeypatch, tokenstore, config):
+    """The staging directory must be cleaned up on both the success and failure paths."""
+    _install_fake_garmin(monkeypatch)
+    assert init_garmin_client(config) is not None
+
+    reset_client_cache()
+    _install_fake_garmin(monkeypatch, dump_side_effect=OSError("disk full"))
+    init_garmin_client(config)
+
+    leftovers = list(tokenstore.parent.glob(".garmintokens-tmp-*")) + list(
+        tokenstore.parent.glob(".*.tmp")
+    )
+    assert leftovers == []
+
+
+def test_base64_token_file_is_written(monkeypatch, tokenstore, config, tmp_path):
+    """The base64 blob is written too, and lands as a complete file."""
+    _install_fake_garmin(monkeypatch)
+
+    assert init_garmin_client(config) is not None
+
+    assert (tmp_path / "tokens_base64").read_text() == "base64-token-blob"
 
 
 def test_failed_login_is_not_cached(monkeypatch, tokenstore, config):

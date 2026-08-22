@@ -1,6 +1,9 @@
 """Garmin Connect API client wrapper with error handling."""
 
+import os
+import shutil
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -79,6 +82,19 @@ def reset_client_cache() -> None:
         _rate_limited_until = 0.0
 
 
+def _atomic_write_text(path: Path, content: str) -> None:
+    """Write *content* to *path* so a concurrent reader sees old or new, never half."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(content)
+        os.replace(tmp_name, path)
+    except Exception:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
+
+
 def _persist_tokens(garmin: Garmin, tokenstore: str) -> None:
     """
     Write the current OAuth tokens back to disk.
@@ -88,12 +104,31 @@ def _persist_tokens(garmin: Garmin, tokenstore: str) -> None:
     stored one has expired, and that exchange is rate limited by Garmin. Without writing
     the refreshed token back, every single login repeats the exchange and the server walks
     into an HTTP 429 (observed 2026-08-22, after the stored token expired 2026-03-09).
+
+    The write is staged in a temporary directory and swapped in with os.replace(), because
+    garth.dump() truncates and rewrites both token files in place. Several MCP server
+    processes can cold-start simultaneously — a wake-from-sleep catch-up burst does exactly
+    that — and an interleaved write would leave a torn token file behind, which presents as
+    a fresh authentication failure rather than as the corruption it is.
     """
+    staging: Path | None = None
     try:
-        garmin.garth.dump(tokenstore)
-        Path(get_token_base64_path()).write_text(garmin.garth.dumps())
+        store = Path(tokenstore)
+        store.mkdir(parents=True, exist_ok=True)
+
+        # Stage alongside the store so the final os.replace() stays on one filesystem.
+        staging = Path(tempfile.mkdtemp(dir=store.parent, prefix=".garmintokens-tmp-"))
+        garmin.garth.dump(str(staging))
+        for produced in sorted(staging.iterdir()):
+            if produced.is_file():
+                os.replace(produced, store / produced.name)
+
+        _atomic_write_text(Path(get_token_base64_path()), garmin.garth.dumps())
     except Exception as err:  # persistence is best effort — never fail a working login
         print(f"Warning: could not persist refreshed tokens: {err}", file=sys.stderr)
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
 
 
 def init_garmin_client(config: GarminConfig, force_refresh: bool = False) -> Garmin | None:
