@@ -222,13 +222,16 @@ async def athlete_profile_resource() -> str:
     """Provide athlete profile with stats and zones for context-aware clients."""
     # Resources don't go through middleware, so we initialize client directly
     from .auth import load_config
-    from .client import GarminClientWrapper, init_garmin_client
+    from .client import GarminClientWrapper, get_last_auth_error, init_garmin_client
     from .response_builder import ResponseBuilder
 
     config = load_config()
     client = init_garmin_client(config)
     if client is None:
-        return ResponseBuilder.build_error_response("Failed to initialize Garmin client")
+        error = get_last_auth_error()
+        return ResponseBuilder.build_error_response(
+            str(error) if error is not None else "Failed to initialize Garmin client"
+        )
 
     wrapper = GarminClientWrapper(client)
 
@@ -259,13 +262,16 @@ async def athlete_profile_resource() -> str:
 async def training_readiness_resource() -> str:
     """Provide current training readiness, Body Battery, and recovery status."""
     from .auth import load_config
-    from .client import GarminClientWrapper, init_garmin_client
+    from .client import GarminClientWrapper, get_last_auth_error, init_garmin_client
     from .response_builder import ResponseBuilder
 
     config = load_config()
     client = init_garmin_client(config)
     if client is None:
-        return ResponseBuilder.build_error_response("Failed to initialize Garmin client")
+        error = get_last_auth_error()
+        return ResponseBuilder.build_error_response(
+            str(error) if error is not None else "Failed to initialize Garmin client"
+        )
 
     wrapper = GarminClientWrapper(client)
 
@@ -287,13 +293,16 @@ async def training_readiness_resource() -> str:
 async def health_today_resource() -> str:
     """Provide today's health snapshot (steps, sleep, stress, HR)."""
     from .auth import load_config
-    from .client import GarminClientWrapper, init_garmin_client
+    from .client import GarminClientWrapper, get_last_auth_error, init_garmin_client
     from .response_builder import ResponseBuilder
 
     config = load_config()
     client = init_garmin_client(config)
     if client is None:
-        return ResponseBuilder.build_error_response("Failed to initialize Garmin client")
+        error = get_last_auth_error()
+        return ResponseBuilder.build_error_response(
+            str(error) if error is not None else "Failed to initialize Garmin client"
+        )
 
     wrapper = GarminClientWrapper(client)
 
