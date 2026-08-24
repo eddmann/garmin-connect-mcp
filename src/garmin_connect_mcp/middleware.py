@@ -10,7 +10,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from .auth import load_config, validate_credentials
-from .client import GarminClientWrapper, init_garmin_client
+from .client import GarminClientWrapper, get_last_auth_error, init_garmin_client
 
 
 class ConfigMiddleware(Middleware):
@@ -38,6 +38,11 @@ class ConfigMiddleware(Middleware):
         # Initialize Garmin client
         client = init_garmin_client(config)
         if client is None:
+            # Report the actual reason. Blaming the credentials unconditionally sends a
+            # rate limit (HTTP 429) down the wrong diagnostic path entirely.
+            error = get_last_auth_error()
+            if error is not None:
+                raise ToolError(str(error))
             raise ToolError(
                 "Failed to initialize Garmin client. "
                 "Please run 'garmin-connect-mcp auth' to authenticate interactively. "
